@@ -1,6 +1,6 @@
 import AppKit
 
-/// Visibility behavior for the macOS menu bar or Dock while a window is in game full screen.
+/// Visibility behavior for the macOS menu bar or Dock while a window is in real full screen.
 public enum BarDisplayMode: String, Sendable, CaseIterable, Codable, Identifiable {
     case hide
     case hover
@@ -44,7 +44,7 @@ public enum BarDisplayMode: String, Sendable, CaseIterable, Codable, Identifiabl
     }
 }
 
-/// Custom titles for the application's View → Enter/Exit Full Screen menu item.
+/// Custom titles for the application's View -> Enter/Exit Full Screen menu item.
 public struct MenuItemTitles: Sendable, Equatable {
     public var enter: String
     public var exit: String
@@ -65,8 +65,8 @@ public struct MenuItemTitles: Sendable, Equatable {
     )
 }
 
-/// Global configuration controlling how `GameFullScreen` manages system chrome and title bars.
-public struct GameFullScreenConfiguration: Sendable, Equatable {
+/// Global configuration controlling how `RealFullScreen` manages system chrome and title bars.
+public struct RealFullScreenConfiguration: Sendable, Equatable {
     public var menuBar: BarDisplayMode
     public var dock: BarDisplayMode
     public var hideTitlebar: Bool
@@ -87,7 +87,7 @@ public struct GameFullScreenConfiguration: Sendable, Equatable {
         self.debugLogging = debugLogging
     }
 
-    /// Whether the `menuBar`/`dock` pair is natively accepted by AppKit without fallback.
+    /// Whether the `menuBar`/`dock` pair is accepted by AppKit without fallback.
     /// AppKit throws `NSInvalidArgumentException` if `.hideMenuBar` is requested without `.hideDock`.
     public var isValidMenuBarDockPair: Bool {
         !(menuBar == .hide && dock != .hide)

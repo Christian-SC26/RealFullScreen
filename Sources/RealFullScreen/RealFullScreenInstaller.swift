@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Zero-size background view that attaches `GameFullScreen` to its hosting SwiftUI `NSWindow`.
-public struct GameFullScreenInstaller: NSViewRepresentable {
+/// Zero-size background view that attaches `RealFullScreen` to its hosting SwiftUI `NSWindow`.
+public struct RealFullScreenInstaller: NSViewRepresentable {
     public let managesMainToolbarState: Bool
     public let onDidEnter: (@MainActor () -> Void)?
     public let onDidExit: (@MainActor () -> Void)?
@@ -47,7 +47,7 @@ public struct GameFullScreenInstaller: NSViewRepresentable {
 
         func installIfPossible() {
             guard let window else { return }
-            GameFullScreen.install(
+            RealFullScreen.install(
                 on: window,
                 managesMainToolbarState: managesMainToolbarState,
                 onDidEnter: onDidEnter,
@@ -60,14 +60,14 @@ public struct GameFullScreenInstaller: NSViewRepresentable {
 }
 
 public extension View {
-    /// Installs `GameFullScreen` on the hosting `NSWindow` of this SwiftUI view.
-    func gameFullScreen(
+    /// Installs `RealFullScreen` on the hosting `NSWindow` of this SwiftUI view.
+    func realFullScreen(
         managesMainToolbarState: Bool = true,
         onDidEnter: (@MainActor () -> Void)? = nil,
         onDidExit: (@MainActor () -> Void)? = nil
     ) -> some View {
         background(
-            GameFullScreenInstaller(
+            RealFullScreenInstaller(
                 managesMainToolbarState: managesMainToolbarState,
                 onDidEnter: onDidEnter,
                 onDidExit: onDidExit

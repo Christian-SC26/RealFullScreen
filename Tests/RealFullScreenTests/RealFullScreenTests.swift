@@ -1,14 +1,14 @@
 import AppKit
-import GameFullScreen
+import RealFullScreen
 import Testing
 
-@Suite("GameFullScreen", .serialized)
+@Suite("RealFullScreen", .serialized)
 @MainActor
-struct GameFullScreenTests {
+struct RealFullScreenTests {
     @Test("Active presentation options hide menu bar and dock without mutually exclusive flags")
     func activePresentationOptionsAreValid() {
-        GameFullScreen.configure(GameFullScreenConfiguration())
-        let options = GameFullScreen.activePresentationOptions
+        RealFullScreen.configure(RealFullScreenConfiguration())
+        let options = RealFullScreen.activePresentationOptions
         #expect(options.contains(.hideMenuBar))
         #expect(options.contains(.hideDock))
         #expect(!options.contains(.autoHideMenuBar))
@@ -19,30 +19,30 @@ struct GameFullScreenTests {
 
     @Test("Configuration maps BarDisplayMode pairs to valid AppKit presentation options")
     func configurationPresentationOptionsMapping() {
-        #expect(GameFullScreenConfiguration(menuBar: .hide, dock: .hide).presentationOptions == [.hideMenuBar, .hideDock])
-        #expect(GameFullScreenConfiguration(menuBar: .hover, dock: .hide).presentationOptions == [.autoHideMenuBar, .hideDock])
-        #expect(GameFullScreenConfiguration(menuBar: .hover, dock: .hover).presentationOptions == [.autoHideMenuBar, .autoHideDock])
-        #expect(GameFullScreenConfiguration(menuBar: .hover, dock: .show).presentationOptions == [.autoHideMenuBar])
-        #expect(GameFullScreenConfiguration(menuBar: .show, dock: .hide).presentationOptions == [.hideDock])
-        #expect(GameFullScreenConfiguration(menuBar: .show, dock: .hover).presentationOptions == [.autoHideDock])
-        #expect(GameFullScreenConfiguration(menuBar: .show, dock: .show).presentationOptions == [])
+        #expect(RealFullScreenConfiguration(menuBar: .hide, dock: .hide).presentationOptions == [.hideMenuBar, .hideDock])
+        #expect(RealFullScreenConfiguration(menuBar: .hover, dock: .hide).presentationOptions == [.autoHideMenuBar, .hideDock])
+        #expect(RealFullScreenConfiguration(menuBar: .hover, dock: .hover).presentationOptions == [.autoHideMenuBar, .autoHideDock])
+        #expect(RealFullScreenConfiguration(menuBar: .hover, dock: .show).presentationOptions == [.autoHideMenuBar])
+        #expect(RealFullScreenConfiguration(menuBar: .show, dock: .hide).presentationOptions == [.hideDock])
+        #expect(RealFullScreenConfiguration(menuBar: .show, dock: .hover).presentationOptions == [.autoHideDock])
+        #expect(RealFullScreenConfiguration(menuBar: .show, dock: .show).presentationOptions == [])
         // Invalid hideMenuBar + non-hideDock is normalized to [.hideMenuBar, .hideDock] so AppKit never throws.
-        #expect(!GameFullScreenConfiguration(menuBar: .hide, dock: .hover).isValidMenuBarDockPair)
-        #expect(GameFullScreenConfiguration(menuBar: .hide, dock: .hover).presentationOptions == [.hideMenuBar, .hideDock])
+        #expect(!RealFullScreenConfiguration(menuBar: .hide, dock: .hover).isValidMenuBarDockPair)
+        #expect(RealFullScreenConfiguration(menuBar: .hide, dock: .hover).presentationOptions == [.hideMenuBar, .hideDock])
     }
 
     @Test("Toggle full screen shortcut matches Control-Command-F regardless of layout or caps lock")
     func toggleShortcutMatching() {
-        #expect(GameFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.control, .command]))
-        #expect(GameFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.control, .command, .capsLock]))
-        #expect(!GameFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.command]))
-        #expect(!GameFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.control, .command, .shift]))
-        #expect(!GameFullScreen.isToggleFullScreenShortcut(keyCode: 0, modifiers: [.control, .command]))
+        #expect(RealFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.control, .command]))
+        #expect(RealFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.control, .command, .capsLock]))
+        #expect(!RealFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.command]))
+        #expect(!RealFullScreen.isToggleFullScreenShortcut(keyCode: 3, modifiers: [.control, .command, .shift]))
+        #expect(!RealFullScreen.isToggleFullScreenShortcut(keyCode: 0, modifiers: [.control, .command]))
     }
 
-    @Test("Entering game full screen lets titled window span full physical screen without notch clamping and restores on exit")
+    @Test("Entering real full screen lets titled window span full physical screen without notch clamping and restores on exit")
     func enterAndExitPreservesFullDisplayFrame() throws {
-        GameFullScreen.configure(GameFullScreenConfiguration())
+        RealFullScreen.configure(RealFullScreenConfiguration())
         let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
         let originalFrame = NSRect(x: screen.visibleFrame.minX + 80, y: screen.visibleFrame.minY + 80, width: 720, height: 500)
         let window = NSWindow(
@@ -51,26 +51,26 @@ struct GameFullScreenTests {
             backing: .buffered,
             defer: false
         )
-        defer { GameFullScreen.uninstall(from: window) }
+        defer { RealFullScreen.uninstall(from: window) }
 
         var enterCount = 0
         var exitCount = 0
-        GameFullScreen.install(
+        RealFullScreen.install(
             on: window,
             onDidEnter: { enterCount += 1 },
             onDidExit: { exitCount += 1 }
         )
 
-        #expect(GameFullScreen.isInstalled(on: window))
-        #expect(!GameFullScreen.isActive(on: window))
+        #expect(RealFullScreen.isInstalled(on: window))
+        #expect(!RealFullScreen.isActive(on: window))
         #expect(window.collectionBehavior.contains(.fullScreenPrimary))
 
         let originalMinSize = window.minSize
         let originalMaxSize = window.maxSize
-        // Routing through standard NSWindow.toggleFullScreen enters game full screen.
+        // Routing through standard NSWindow.toggleFullScreen enters real full screen.
         window.toggleFullScreen(nil)
 
-        #expect(GameFullScreen.isActive(on: window))
+        #expect(RealFullScreen.isActive(on: window))
         #expect(enterCount == 1)
         #expect(window.constrainFrameRect(screen.frame, to: screen) == screen.frame)
         #expect(window.frame == screen.frame)
@@ -81,7 +81,7 @@ struct GameFullScreenTests {
         #expect(window.standardWindowButton(.zoomButton)?.isEnabled == true)
         #expect(window.hasShadow == false)
         #expect(window.isMovable == false)
-        #expect(GameFullScreenState.shared.isMainWindowFullScreen == true)
+        #expect(RealFullScreenState.shared.isMainWindowFullScreen == true)
 
         // Edge resize cursor lookup is suppressed while in full screen.
         let cursorSel = Selector(("_cursorForResizeDirection:"))
@@ -102,7 +102,7 @@ struct GameFullScreenTests {
         // Exiting via green zoom button works and restores original frame and bounds.
         window.standardWindowButton(.zoomButton)?.performClick(nil)
 
-        #expect(!GameFullScreen.isActive(on: window))
+        #expect(!RealFullScreen.isActive(on: window))
         #expect(exitCount == 1)
         #expect(window.styleMask.contains(.resizable))
         #expect(window.frame == originalFrame)
@@ -110,13 +110,13 @@ struct GameFullScreenTests {
         #expect(window.maxSize == originalMaxSize)
         #expect(window.hasShadow == true)
         #expect(window.isMovable == true)
-        #expect(GameFullScreenState.shared.isMainWindowFullScreen == false)
+        #expect(RealFullScreenState.shared.isMainWindowFullScreen == false)
     }
 
     @Test("Hiding titlebar strips .titled while keeping key/main focus and restores on exit")
     func hideTitlebarStripsAndRestores() throws {
-        GameFullScreen.configure(GameFullScreenConfiguration(hideTitlebar: true))
-        defer { GameFullScreen.configure(GameFullScreenConfiguration()) }
+        RealFullScreen.configure(RealFullScreenConfiguration(hideTitlebar: true))
+        defer { RealFullScreen.configure(RealFullScreenConfiguration()) }
 
         let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
         let originalFrame = NSRect(x: screen.visibleFrame.minX + 60, y: screen.visibleFrame.minY + 60, width: 640, height: 420)
@@ -126,17 +126,17 @@ struct GameFullScreenTests {
             backing: .buffered,
             defer: false
         )
-        defer { GameFullScreen.uninstall(from: window) }
+        defer { RealFullScreen.uninstall(from: window) }
 
-        GameFullScreen.install(on: window)
-        GameFullScreen.enter(window)
+        RealFullScreen.install(on: window)
+        RealFullScreen.enter(window)
 
         #expect(!window.styleMask.contains(.titled))
         #expect(!window.styleMask.contains(.fullSizeContentView))
         #expect(window.canBecomeKey)
         #expect(window.canBecomeMain)
 
-        GameFullScreen.exit(window)
+        RealFullScreen.exit(window)
         #expect(window.styleMask.contains(.titled))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.frame == originalFrame)
@@ -144,7 +144,7 @@ struct GameFullScreenTests {
 
     @Test("Presentation options follow active full-screen windows and their child popovers")
     func presentationOptionsTrackFocusAndChildWindows() {
-        GameFullScreen.configure(GameFullScreenConfiguration())
+        RealFullScreen.configure(RealFullScreenConfiguration())
         let parent = NSWindow(
             contentRect: NSRect(x: 100, y: 100, width: 640, height: 480),
             styleMask: [.titled, .closable, .resizable],
@@ -166,25 +166,25 @@ struct GameFullScreenTests {
         parent.addChildWindow(popover, ordered: .above)
         defer {
             parent.removeChildWindow(popover)
-            GameFullScreen.uninstall(from: parent)
+            RealFullScreen.uninstall(from: parent)
         }
 
-        GameFullScreen.install(on: parent)
-        GameFullScreen.enter(parent)
+        RealFullScreen.install(on: parent)
+        RealFullScreen.enter(parent)
 
-        #expect(GameFullScreen.belongsToActiveWindow(parent))
-        #expect(GameFullScreen.belongsToActiveWindow(popover))
-        #expect(!GameFullScreen.belongsToActiveWindow(other))
+        #expect(RealFullScreen.belongsToActiveWindow(parent))
+        #expect(RealFullScreen.belongsToActiveWindow(popover))
+        #expect(!RealFullScreen.belongsToActiveWindow(other))
 
-        #expect(GameFullScreen.desiredPresentationOptions(appActive: true, keyWindow: parent, mainWindow: parent) == [.hideMenuBar, .hideDock])
-        #expect(GameFullScreen.desiredPresentationOptions(appActive: true, keyWindow: popover, mainWindow: parent) == [.hideMenuBar, .hideDock])
-        #expect(GameFullScreen.desiredPresentationOptions(appActive: true, keyWindow: other, mainWindow: other) == [])
-        #expect(GameFullScreen.desiredPresentationOptions(appActive: false, keyWindow: parent, mainWindow: parent) == [])
+        #expect(RealFullScreen.desiredPresentationOptions(appActive: true, keyWindow: parent, mainWindow: parent) == [.hideMenuBar, .hideDock])
+        #expect(RealFullScreen.desiredPresentationOptions(appActive: true, keyWindow: popover, mainWindow: parent) == [.hideMenuBar, .hideDock])
+        #expect(RealFullScreen.desiredPresentationOptions(appActive: true, keyWindow: other, mainWindow: other) == [])
+        #expect(RealFullScreen.desiredPresentationOptions(appActive: false, keyWindow: parent, mainWindow: parent) == [])
     }
 
     @Test("Custom NSWindow subclasses overriding constrainFrameRect and toggleFullScreen are still intercepted")
     func customSubclassOverridesAreIntercepted() throws {
-        GameFullScreen.configure(GameFullScreenConfiguration())
+        RealFullScreen.configure(RealFullScreenConfiguration())
         let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
         let originalFrame = NSRect(x: screen.visibleFrame.minX + 60, y: screen.visibleFrame.minY + 60, width: 640, height: 420)
         let subclass = ClampingSubclassWindow(
@@ -194,18 +194,18 @@ struct GameFullScreenTests {
             defer: false
         )
         let window: NSWindow = subclass
-        defer { GameFullScreen.uninstall(from: window) }
+        defer { RealFullScreen.uninstall(from: window) }
 
-        GameFullScreen.install(on: window)
+        RealFullScreen.install(on: window)
         window.toggleFullScreen(nil)
 
         #expect(subclass.subclassToggleCalled == false)
-        #expect(GameFullScreen.isActive(on: window))
+        #expect(RealFullScreen.isActive(on: window))
         #expect(window.constrainFrameRect(screen.frame, to: screen) == screen.frame)
         #expect(window.frame == screen.frame)
 
         window.toggleFullScreen(nil)
-        #expect(!GameFullScreen.isActive(on: window))
+        #expect(!RealFullScreen.isActive(on: window))
         #expect(window.frame == originalFrame)
     }
 }

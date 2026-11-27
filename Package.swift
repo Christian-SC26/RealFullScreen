@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "GameFullScreen",
+    name: "RealFullScreen",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "GameFullScreen", targets: ["GameFullScreen"]),
+        .library(name: "RealFullScreen", targets: ["RealFullScreen"]),
     ],
     targets: [
-        .target(name: "GameFullScreen"),
+        .target(name: "RealFullScreen"),
         .testTarget(
-            name: "GameFullScreenTests",
-            dependencies: ["GameFullScreen"]
+            name: "RealFullScreenTests",
+            dependencies: ["RealFullScreen"]
         ),
     ]
 )

@@ -1,18 +1,18 @@
 import AppKit
 import ObjectiveC
 
-/// Game-style full screen (borderless/full-display full screen): the window stretches across
-/// the entire physical display (`screen.frame`), occupying the menu-bar region on both sides of
-/// a MacBook camera notch with zero black letterbox bars, while `NSApp.presentationOptions`
-/// hides (or auto-hides) the system menu bar and Dock whenever the full-screen window (or one
-/// of its popovers/sheets) is active.
+/// Borderless / full-display full screen: registered windows stretch across the entire physical
+/// display (`screen.frame`), occupying the menu-bar region on both sides of a MacBook camera notch
+/// with zero black letterbox bars, while `NSApp.presentationOptions` hides (or auto-hides) the
+/// system menu bar and Dock whenever a registered full-screen window or one of its popovers/sheets
+/// is active.
 ///
-/// Green traffic-light click, ⌃⌘F, and View → Enter/Exit Full Screen all route through
+/// Green traffic-light click, ⌃⌘F, and View -> Enter/Exit Full Screen all route through
 /// `NSWindow.toggleFullScreen(_:)`, which is intercepted only for windows registered via
-/// `GameFullScreen.install(on:)` (or discovered via `GameFullScreen.enableAutomaticInstall()`).
+/// `RealFullScreen.install(on:)` (or discovered via `RealFullScreen.enableAutomaticInstall()`).
 /// Unregistered windows keep standard macOS behavior untouched.
 @MainActor
-public enum GameFullScreen {
+public enum RealFullScreen {
     private struct SavedWindowState {
         let frame: NSRect
         let minSize: NSSize
@@ -50,8 +50,8 @@ public enum GameFullScreen {
     }
 
     /// Global presentation and titlebar configuration. Updating this property applies changes
-    /// immediately to any currently active game-full-screen windows.
-    public static var configuration = GameFullScreenConfiguration() {
+    /// immediately to any currently active full-screen windows.
+    public static var configuration = RealFullScreenConfiguration() {
         didSet {
             guard configuration != oldValue else { return }
             applyConfigurationChange()
@@ -65,7 +65,7 @@ public enum GameFullScreen {
         .hideDock,
     ]
 
-    /// Presentation options currently configured for active game-full-screen windows.
+    /// Presentation options currently configured for active full-screen windows.
     public static var activePresentationOptions: NSApplication.PresentationOptions {
         configuration.presentationOptions
     }
@@ -89,7 +89,7 @@ public enum GameFullScreen {
     private static var shortcutMonitor: Any?
 
     /// Updates `configuration` in one step.
-    public static func configure(_ configuration: GameFullScreenConfiguration) {
+    public static func configure(_ configuration: RealFullScreenConfiguration) {
         self.configuration = configuration
     }
 
@@ -103,7 +103,7 @@ public enum GameFullScreen {
         return keyCode == 3 && modifiers.intersection(relevant) == [.control, .command]
     }
 
-    /// Registers `window` so green button, ⌃⌘F, and View → Enter Full Screen use game-style
+    /// Registers `window` so green button, ⌃⌘F, and View -> Enter Full Screen use real
     /// full screen across the full physical `screen.frame`.
     public static func install(
         on window: NSWindow,
@@ -145,8 +145,7 @@ public enum GameFullScreen {
             && window.level == .normal
     }
 
-    /// Enables automatic installation on all existing and future eligible windows
-    /// (intended for runtime injection or apps that want every standard window covered).
+    /// Enables automatic installation on all existing and future eligible windows.
     public static func enableAutomaticInstall(autoEnter: Bool = false) {
         autoInstallEnabled = true
         autoEnterNewWindows = autoEnter
@@ -176,7 +175,7 @@ public enum GameFullScreen {
         registrations[ObjectIdentifier(window)]?.isActive == true
     }
 
-    /// True if `window` itself or any parent/sheet ancestor is in game full screen
+    /// True if `window` itself or any parent/sheet ancestor is in real full screen
     /// (keeps presentation options active when opening popovers, menus, or sheets).
     public static func belongsToActiveWindow(_ window: NSWindow?) -> Bool {
         var current = window
@@ -195,7 +194,7 @@ public enum GameFullScreen {
         }
     }
 
-    /// Toggles game full screen on the currently focused (or first active/installed) window.
+    /// Toggles real full screen on the currently focused (or first active/installed) window.
     @discardableResult
     public static func togglePreferredWindow() -> Bool {
         guard let window = preferredTargetWindow() else { return false }
@@ -343,7 +342,7 @@ public enum GameFullScreen {
 
     private static func log(_ message: @autoclosure () -> String) {
         guard configuration.debugLogging else { return }
-        fputs("[GFS] \(message())\n", stderr)
+        fputs("[RealFullScreen] \(message())\n", stderr)
     }
 
     private static func preferredTargetWindow() -> NSWindow? {
@@ -379,9 +378,9 @@ public enum GameFullScreen {
            let window = activeMain.window {
             let screen = window.screen ?? NSScreen.main
             let hasNotch = (screen?.safeAreaInsets.top ?? 0) > 0
-            GameFullScreenState.shared.update(isMainFullScreen: true, hasNotch: hasNotch)
+            RealFullScreenState.shared.update(isMainFullScreen: true, hasNotch: hasNotch)
         } else {
-            GameFullScreenState.shared.update(isMainFullScreen: false, hasNotch: false)
+            RealFullScreenState.shared.update(isMainFullScreen: false, hasNotch: false)
         }
     }
 
@@ -489,12 +488,12 @@ public enum GameFullScreen {
                 let block: @convention(block) (NSWindow, Any?) -> Void = { window, sender in
                     orig(window, selector, sender)
                     MainActor.assumeIsolated {
-                        guard GameFullScreen.autoInstallEnabled else { return }
-                        let wasInstalled = GameFullScreen.isInstalled(on: window)
-                        if GameFullScreen.isEligibleForAutoInstall(window) {
-                            GameFullScreen.install(on: window)
-                            if !wasInstalled && GameFullScreen.autoEnterNewWindows {
-                                GameFullScreen.enter(window)
+                        guard RealFullScreen.autoInstallEnabled else { return }
+                        let wasInstalled = RealFullScreen.isInstalled(on: window)
+                        if RealFullScreen.isEligibleForAutoInstall(window) {
+                            RealFullScreen.install(on: window)
+                            if !wasInstalled && RealFullScreen.autoEnterNewWindows {
+                                RealFullScreen.enter(window)
                             }
                         }
                     }
@@ -612,7 +611,7 @@ public enum GameFullScreen {
         typealias OriginalIMP = @convention(c) (NSWindow, Selector, NSRect, NSScreen?) -> NSRect
         let original = unsafeBitCast(method_getImplementation(method), to: OriginalIMP.self)
         let block: @convention(block) (NSWindow, NSRect, NSScreen?) -> NSRect = { window, frameRect, screen in
-            if MainActor.assumeIsolated({ GameFullScreen.isActive(on: window) }) {
+            if MainActor.assumeIsolated({ RealFullScreen.isActive(on: window) }) {
                 return MainActor.assumeIsolated {
                     (window.screen ?? screen ?? NSScreen.main)?.frame ?? frameRect
                 }
@@ -631,8 +630,8 @@ public enum GameFullScreen {
         typealias OriginalIMP = @convention(c) (NSWindow, Selector, Any?) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: OriginalIMP.self)
         let block: @convention(block) (NSWindow, Any?) -> Void = { window, sender in
-            if MainActor.assumeIsolated({ GameFullScreen.isInstalled(on: window) }) {
-                MainActor.assumeIsolated { GameFullScreen.toggle(window) }
+            if MainActor.assumeIsolated({ RealFullScreen.isInstalled(on: window) }) {
+                MainActor.assumeIsolated { RealFullScreen.toggle(window) }
                 return
             }
             original(window, selector, sender)
@@ -641,7 +640,7 @@ public enum GameFullScreen {
     }
 
     /// Prevents SwiftUI layout updates (e.g. `.frame(minWidth: 600)`) or AppKit internal passes
-    /// from unlocking edge resizing while the window is in game full screen.
+    /// from unlocking edge resizing while the window is in real full screen.
     private static func hookSizeBoundsIfNeeded(on cls: AnyClass) {
         typealias SizeSetterIMP = @convention(c) (NSWindow, Selector, NSSize) -> Void
 
@@ -651,8 +650,8 @@ public enum GameFullScreen {
             let original = unsafeBitCast(method_getImplementation(method), to: SizeSetterIMP.self)
             let block: @convention(block) (NSWindow, NSSize) -> Void = { window, newSize in
                 let intercept = MainActor.assumeIsolated { () -> Bool in
-                    guard !GameFullScreen.isApplyingLockedBounds,
-                          let reg = GameFullScreen.registrations[ObjectIdentifier(window)],
+                    guard !RealFullScreen.isApplyingLockedBounds,
+                          let reg = RealFullScreen.registrations[ObjectIdentifier(window)],
                           reg.savedState?.isBorderlessPresentation == false else { return false }
                     return true
                 }
@@ -668,8 +667,8 @@ public enum GameFullScreen {
             let original = unsafeBitCast(method_getImplementation(method), to: SizeSetterIMP.self)
             let block: @convention(block) (NSWindow, NSSize) -> Void = { window, newSize in
                 let intercept = MainActor.assumeIsolated { () -> Bool in
-                    guard !GameFullScreen.isApplyingLockedBounds,
-                          let reg = GameFullScreen.registrations[ObjectIdentifier(window)],
+                    guard !RealFullScreen.isApplyingLockedBounds,
+                          let reg = RealFullScreen.registrations[ObjectIdentifier(window)],
                           reg.savedState?.isBorderlessPresentation == false else { return false }
                     return true
                 }
@@ -691,7 +690,7 @@ public enum GameFullScreen {
             let original = unsafeBitCast(method_getImplementation(method), to: BoolGetterIMP.self)
             let block: @convention(block) (NSWindow) -> Bool = { window in
                 let force = MainActor.assumeIsolated {
-                    GameFullScreen.registrations[ObjectIdentifier(window)]?.savedState?.isTitlebarHidden == true
+                    RealFullScreen.registrations[ObjectIdentifier(window)]?.savedState?.isTitlebarHidden == true
                 }
                 if force { return true }
                 return original(window, keySel)
@@ -705,7 +704,7 @@ public enum GameFullScreen {
             let original = unsafeBitCast(method_getImplementation(method), to: BoolGetterIMP.self)
             let block: @convention(block) (NSWindow) -> Bool = { window in
                 let force = MainActor.assumeIsolated {
-                    GameFullScreen.registrations[ObjectIdentifier(window)]?.savedState?.isTitlebarHidden == true
+                    RealFullScreen.registrations[ObjectIdentifier(window)]?.savedState?.isTitlebarHidden == true
                 }
                 if force { return true }
                 return original(window, mainSel)
@@ -725,7 +724,7 @@ public enum GameFullScreen {
             if let validated = item as? NSValidatedUserInterfaceItem,
                validated.action == toggleSel,
                MainActor.assumeIsolated({
-                   GameFullScreen.registrations[ObjectIdentifier(window)]?.savedState?.isTitlebarHidden == true
+                   RealFullScreen.registrations[ObjectIdentifier(window)]?.savedState?.isTitlebarHidden == true
                }) {
                 return true
             }
@@ -734,7 +733,7 @@ public enum GameFullScreen {
         method_setImplementation(method, imp_implementationWithBlock(block))
     }
 
-    /// Suppresses AppKit's window-edge resize cursors and resize tracking loop while in game full screen,
+    /// Suppresses AppKit's window-edge resize cursors and resize tracking loop while in real full screen,
     /// without removing `.resizable` from `styleMask` (removing `.resizable` hides/disables the green
     /// traffic-light button in SwiftUI windows). Guarded by method & type-encoding checks for safety.
     private static func hookEdgeResizeBehaviorIfNeeded(on cls: AnyClass) {
@@ -745,7 +744,7 @@ public enum GameFullScreen {
             typealias EdgeCursorIMP = @convention(c) (NSWindow, Selector, AnyObject?, NSPoint) -> Bool
             let original = unsafeBitCast(method_getImplementation(method), to: EdgeCursorIMP.self)
             let block: @convention(block) (NSWindow, AnyObject?, NSPoint) -> Bool = { window, event, location in
-                if MainActor.assumeIsolated({ GameFullScreen.isActive(on: window) }) {
+                if MainActor.assumeIsolated({ RealFullScreen.isActive(on: window) }) {
                     return false
                 }
                 return original(window, cursorUpdateSel, event, location)
@@ -760,7 +759,7 @@ public enum GameFullScreen {
             typealias ResizeCursorIMP = @convention(c) (NSWindow, Selector, Int) -> NSCursor?
             let original = unsafeBitCast(method_getImplementation(method), to: ResizeCursorIMP.self)
             let block: @convention(block) (NSWindow, Int) -> NSCursor? = { window, direction in
-                if MainActor.assumeIsolated({ GameFullScreen.isActive(on: window) }) {
+                if MainActor.assumeIsolated({ RealFullScreen.isActive(on: window) }) {
                     return nil
                 }
                 return original(window, resizeCursorSel, direction)
@@ -775,7 +774,7 @@ public enum GameFullScreen {
             typealias ResizeLoopIMP = @convention(c) (NSWindow, Selector, AnyObject?) -> Bool
             let original = unsafeBitCast(method_getImplementation(method), to: ResizeLoopIMP.self)
             let block: @convention(block) (NSWindow, AnyObject?) -> Bool = { window, event in
-                if MainActor.assumeIsolated({ GameFullScreen.isActive(on: window) }) {
+                if MainActor.assumeIsolated({ RealFullScreen.isActive(on: window) }) {
                     return false
                 }
                 return original(window, resizeLoopSel, event)

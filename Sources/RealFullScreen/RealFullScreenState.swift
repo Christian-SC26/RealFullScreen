@@ -4,13 +4,13 @@ import Observation
 /// items out from behind the MacBook camera notch while the main window covers the full display).
 @Observable
 @MainActor
-public final class GameFullScreenState {
-    public static let shared = GameFullScreenState()
+public final class RealFullScreenState {
+    public static let shared = RealFullScreenState()
 
-    /// True while a managed titled window (the main app window) is in game full screen.
+    /// True while a managed titled window (the main app window) is in real full screen.
     public private(set) var isMainWindowFullScreen = false
 
-    /// True when the main window is in game full screen on a display with a camera notch.
+    /// True when the main window is in real full screen on a display with a camera notch.
     public private(set) var avoidsNotchInToolbar = false
 
     private init() {}

@@ -1,44 +1,44 @@
-# GameFullScreen
+# RealFullScreen
 
-Borderless / game-style full screen for macOS (`AppKit` and `SwiftUI`).
+Borderless full screen for macOS (`AppKit` and `SwiftUI`).
 
-Instead of creating a separate macOS Space with a black bar across the camera-notch region, `GameFullScreen` stretches registered `NSWindow`s across the full physical `screen.frame` (occupying the menu-bar area on both sides of the notch) and manages `NSApp.presentationOptions` based on active window/popover focus.
+macOS native full screen opens a separate Space and draws a black bar across the MacBook camera notch row. `RealFullScreen` keeps your window on the active desktop and fills `screen.frame`, including the menu bar regions on both sides of the notch.
 
-## Features
+## Behavior
 
-- Intercepts the green traffic-light button, `⌃⌘F` (layout-independent), and `View → Enter/Exit Full Screen` (`NSWindow.toggleFullScreen(_:)`).
-- Leaves unregistered windows (Settings, auxiliary panels) with standard macOS behavior.
-- Configurable menu bar and Dock visibility (`hide`, `hover`, `show`) with AppKit constraint safety.
-- Optional title bar / toolbar hiding (`hideTitlebar`) that preserves `firstResponder` and key/main focusability.
-- Locks window bounds and suppresses edge-resize cursors/tracking while keeping the green button enabled.
-- `@Observable` `GameFullScreenState.shared` (`isMainWindowFullScreen`, `avoidsNotchInToolbar`) for notch-aware SwiftUI toolbars.
-- SwiftUI `.gameFullScreen()` modifier and `GameFullScreenInstaller` view.
-- Opt-in automatic window discovery (`GameFullScreen.enableAutomaticInstall(autoEnter:)`) for runtime injection hosts.
+- You register an `NSWindow` with `RealFullScreen.install(on:)`. Clicking the green zoom button, pressing `Ctrl+Cmd+F`, or choosing View > Enter Full Screen toggles full screen on that window.
+- Unregistered windows (Settings, auxiliary panels) keep standard macOS behavior.
+- You can pick `hide`, `hover`, or `show` for the menu bar and Dock via `RealFullScreenConfiguration`.
+- Setting `hideTitlebar` to `true` removes `.titled` and `.fullSizeContentView` while full screen stays active, preserving `firstResponder` and key/main focus.
+- While full screen is active, `RealFullScreen` locks `minSize` and `maxSize` to `screen.frame.size` and blocks AppKit edge-resize cursors without removing `.resizable` from `styleMask`.
+- `RealFullScreenState.shared` publishes `isMainWindowFullScreen` and `avoidsNotchInToolbar` via Observation so SwiftUI toolbars can move `.principal` items clear of the camera housing.
+- SwiftUI views can attach via `.realFullScreen()` or `RealFullScreenInstaller`.
+- Injection hosts can call `RealFullScreen.enableAutomaticInstall(autoEnter:)` to attach to eligible windows as they open.
 
 ## Installation
 
-Add `GameFullScreen` via Swift Package Manager:
+Add the package in `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Christian-SC26/GameFullScreen.git", branch: "main"),
+    .package(url: "https://github.com/Christian-SC26/RealFullScreen.git", branch: "main"),
 ]
 ```
 
-> **Note:** To allow windows to cover the camera-notch top area on MacBooks with a notch, set `NSPrefersDisplaySafeAreaCompatibilityMode` to `false` in your app's `Info.plist`.
+Set `NSPrefersDisplaySafeAreaCompatibilityMode` to `false` in your `Info.plist` so macOS lets your window render into the top notch area.
 
 ## Usage
 
 ### SwiftUI
 
 ```swift
-import GameFullScreen
+import RealFullScreen
 import SwiftUI
 
 struct ContentView: View {
     var body: some View {
         MainContent()
-            .gameFullScreen()
+            .realFullScreen()
     }
 }
 ```
@@ -46,14 +46,14 @@ struct ContentView: View {
 ### AppKit
 
 ```swift
-import GameFullScreen
+import RealFullScreen
 
-GameFullScreen.configure(
-    GameFullScreenConfiguration(
+RealFullScreen.configure(
+    RealFullScreenConfiguration(
         menuBar: .hide,
         dock: .hide,
         menuItemTitles: .english
     )
 )
-GameFullScreen.install(on: window)
+RealFullScreen.install(on: window)
 ```
