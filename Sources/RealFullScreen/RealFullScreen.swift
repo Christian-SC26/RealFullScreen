@@ -85,6 +85,9 @@ public enum RealFullScreen {
     private static var hookedEdgeCursorClasses: Set<ObjectIdentifier> = []
     private static var hookedResizeCursorClasses: Set<ObjectIdentifier> = []
     private static var hookedResizeLoopClasses: Set<ObjectIdentifier> = []
+    private static var hookedWindowBottomCornerClasses: Set<ObjectIdentifier> = []
+    private static var hookedFrameTopCornerClasses: Set<ObjectIdentifier> = []
+    private static var hookedFrameBottomCornerClasses: Set<ObjectIdentifier> = []
     private static var isApplyingLockedBounds = false
     private static var shortcutMonitor: Any?
 
@@ -231,7 +234,9 @@ public enum RealFullScreen {
         }
         // Update presentation options before stretching so AppKit knows the menu bar is gone.
         syncPresentationOptions()
+        hookWindowCornersIfNeeded(for: window)
         applyLockedFullScreenFrame(screen.frame, to: window, lockSize: !isBorderlessPresentation)
+        refreshWindowCorners(on: window)
         if shouldHideTitlebar && !window.isKeyWindow {
             let savedResponder = window.firstResponder
             window.makeKeyAndOrderFront(nil)
@@ -249,7 +254,9 @@ public enum RealFullScreen {
             if reg.savedState?.isTitlebarHidden == true {
                 hideTitlebar(on: window)
             }
+            hookWindowCornersIfNeeded(for: window)
             applyLockedFullScreenFrame(targetScreen.frame, to: window, lockSize: !isBorderlessPresentation)
+            refreshWindowCorners(on: window)
             window.resetCursorRects()
             syncPresentationOptions()
             syncMainWindowState()
@@ -280,6 +287,7 @@ public enum RealFullScreen {
             window.isMovable = saved.isMovable
             window.level = saved.level
             window.setFrame(saved.frame, display: true, animate: false)
+            refreshWindowCorners(on: window)
             window.resetCursorRects()
         }
 
@@ -366,6 +374,8 @@ public enum RealFullScreen {
                 saved.isTitlebarHidden = false
                 reg.savedState = saved
                 restoreTitlebar(on: window, saved: saved)
+                hookWindowCornersIfNeeded(for: window)
+                refreshWindowCorners(on: window)
             }
         }
         syncPresentationOptions()
@@ -587,6 +597,7 @@ public enum RealFullScreen {
         hookKeyMainWindowHooksIfNeeded(on: windowClass)
         hookValidateUserInterfaceIfNeeded(on: windowClass)
         hookEdgeResizeBehaviorIfNeeded(on: windowClass)
+        hookWindowCornersIfNeeded(for: window)
     }
 
     /// Walks up the class hierarchy to find the class that actually defines `selector` for `cls`
@@ -781,5 +792,80 @@ public enum RealFullScreen {
             }
             method_setImplementation(method, imp_implementationWithBlock(block))
         }
+    }
+
+    /// Disables rounded window corners on titled windows while in real full screen so all four
+    /// display corners fill edge-to-edge (matching native full screen), then restores them on exit.
+    private static func hookWindowCornersIfNeeded(for window: NSWindow) {
+        typealias BoolGetterIMP = @convention(c) (AnyObject, Selector) -> Bool
+
+        let isBoolEncoding: (Method) -> Bool = { method in
+            guard let enc = method_getTypeEncoding(method) else { return false }
+            let s = String(cString: enc)
+            return s.hasPrefix("B") || s.hasPrefix("c")
+        }
+
+        let bottomCornerSel = Selector(("bottomCornerRounded"))
+        if let (owner, method) = definingClass(for: type(of: window), selector: bottomCornerSel),
+           isBoolEncoding(method),
+           hookedWindowBottomCornerClasses.insert(ObjectIdentifier(owner)).inserted {
+            let original = unsafeBitCast(method_getImplementation(method), to: BoolGetterIMP.self)
+            let block: @convention(block) (NSWindow) -> Bool = { win in
+                if MainActor.assumeIsolated({ RealFullScreen.isActive(on: win) }) {
+                    return false
+                }
+                return original(win, bottomCornerSel)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        }
+
+        guard let frameView = window.contentView?.superview else { return }
+        let frameClass: AnyClass = type(of: frameView)
+
+        let topCornerSel = Selector(("topCornerRounded"))
+        if let (owner, method) = definingClass(for: frameClass, selector: topCornerSel),
+           isBoolEncoding(method),
+           hookedFrameTopCornerClasses.insert(ObjectIdentifier(owner)).inserted {
+            let original = unsafeBitCast(method_getImplementation(method), to: BoolGetterIMP.self)
+            let block: @convention(block) (NSView) -> Bool = { view in
+                if let win = view.window,
+                   MainActor.assumeIsolated({ RealFullScreen.isActive(on: win) }) {
+                    return false
+                }
+                return original(view, topCornerSel)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        }
+
+        if let (owner, method) = definingClass(for: frameClass, selector: bottomCornerSel),
+           isBoolEncoding(method),
+           hookedFrameBottomCornerClasses.insert(ObjectIdentifier(owner)).inserted {
+            let original = unsafeBitCast(method_getImplementation(method), to: BoolGetterIMP.self)
+            let block: @convention(block) (NSView) -> Bool = { view in
+                if let win = view.window,
+                   MainActor.assumeIsolated({ RealFullScreen.isActive(on: win) }) {
+                    return false
+                }
+                return original(view, bottomCornerSel)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        }
+    }
+
+    private static func refreshWindowCorners(on window: NSWindow) {
+        invokeVoidSelectorIfAvailable(Selector(("_updateWindowCornerMask")), on: window)
+        invokeVoidSelectorIfAvailable(Selector(("_cornerMaskChanged")), on: window)
+        if let frameView = window.contentView?.superview {
+            invokeVoidSelectorIfAvailable(Selector(("_updateCornerInsets")), on: frameView)
+            frameView.needsDisplay = true
+        }
+    }
+
+    private static func invokeVoidSelectorIfAvailable(_ selector: Selector, on object: AnyObject) {
+        guard let method = class_getInstanceMethod(type(of: object), selector),
+              let enc = method_getTypeEncoding(method),
+              String(cString: enc).hasPrefix("v") else { return }
+        typealias VoidIMP = @convention(c) (AnyObject, Selector) -> Void
+        unsafeBitCast(method_getImplementation(method), to: VoidIMP.self)(object, selector)
     }
 }

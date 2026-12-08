@@ -208,6 +208,64 @@ struct RealFullScreenTests {
         #expect(!RealFullScreen.isActive(on: window))
         #expect(window.frame == originalFrame)
     }
+
+    @Test("Titled window disables rounded corners in real full screen and restores them on exit")
+    func squareCornersInFullScreenAndRestoredOnExit() throws {
+        RealFullScreen.configure(RealFullScreenConfiguration())
+        let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
+        let originalFrame = NSRect(x: screen.visibleFrame.minX + 60, y: screen.visibleFrame.minY + 60, width: 640, height: 420)
+        let window = NSWindow(
+            contentRect: originalFrame,
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        defer { RealFullScreen.uninstall(from: window) }
+
+        let frameView = try #require(window.contentView?.superview)
+        let callBool: (AnyObject, String) -> Bool? = { obj, selName in
+            let sel = Selector((selName))
+            guard let method = class_getInstanceMethod(type(of: obj), sel) else { return nil }
+            typealias Fn = @convention(c) (AnyObject, Selector) -> Bool
+            return unsafeBitCast(method_getImplementation(method), to: Fn.self)(obj, sel)
+        }
+        let isEffectiveRadiiZero: (NSWindow) -> Bool? = { win in
+            let radiiSel = Selector(("_effectiveCornerRadii"))
+            guard let method = class_getInstanceMethod(type(of: win), radiiSel) else { return nil }
+            typealias ObjFn = @convention(c) (AnyObject, Selector) -> AnyObject?
+            guard let radii = unsafeBitCast(method_getImplementation(method), to: ObjFn.self)(win, radiiSel) else {
+                return nil
+            }
+            return callBool(radii, "isZero")
+        }
+
+        RealFullScreen.install(on: window)
+
+        #expect(callBool(frameView, "topCornerRounded") == true)
+        #expect(callBool(frameView, "bottomCornerRounded") == true)
+        #expect(callBool(window, "bottomCornerRounded") == true)
+        if let zeroBefore = isEffectiveRadiiZero(window) {
+            #expect(zeroBefore == false)
+        }
+
+        RealFullScreen.enter(window)
+
+        #expect(callBool(frameView, "topCornerRounded") == false)
+        #expect(callBool(frameView, "bottomCornerRounded") == false)
+        #expect(callBool(window, "bottomCornerRounded") == false)
+        if let zeroDuring = isEffectiveRadiiZero(window) {
+            #expect(zeroDuring == true)
+        }
+
+        RealFullScreen.exit(window)
+
+        #expect(callBool(frameView, "topCornerRounded") == true)
+        #expect(callBool(frameView, "bottomCornerRounded") == true)
+        #expect(callBool(window, "bottomCornerRounded") == true)
+        if let zeroAfter = isEffectiveRadiiZero(window) {
+            #expect(zeroAfter == false)
+        }
+    }
 }
 
 private final class ClampingSubclassWindow: NSWindow {
