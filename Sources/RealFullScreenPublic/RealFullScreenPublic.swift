@@ -393,10 +393,29 @@ public enum RealFullScreen {
         if belongsToActiveWindow(keyWindow) {
             return resolvedOptions
         }
-        if keyWindow == nil, belongsToActiveWindow(mainWindow) {
+        // Focusing another managed window that is NOT in full screen restores normal chrome.
+        if let keyWindow, isInstalled(on: keyWindow) {
+            return []
+        }
+        if belongsToActiveWindow(mainWindow) {
+            return resolvedOptions
+        }
+        if let mainWindow, isInstalled(on: mainWindow) {
+            return []
+        }
+        // Auxiliary app windows (Settings, Shortcuts, Guide, open/save panels) inherit the active
+        // full-screen presentation options while a registered full-screen window stays visible.
+        if hasVisibleActiveWindow() {
             return resolvedOptions
         }
         return []
+    }
+
+    private static func hasVisibleActiveWindow() -> Bool {
+        registrations.values.contains { reg in
+            guard reg.isActive, let window = reg.window else { return false }
+            return window.isVisible && !window.isMiniaturized
+        }
     }
 
     public static func syncPresentationOptions() {
