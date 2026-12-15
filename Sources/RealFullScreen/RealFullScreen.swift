@@ -14,6 +14,7 @@ import ObjectiveC
 @MainActor
 public enum RealFullScreen {
     private struct SavedWindowState {
+        var mode: RealFullScreenMode
         let frame: NSRect
         let minSize: NSSize
         let maxSize: NSSize
@@ -22,6 +23,10 @@ public enum RealFullScreen {
         let level: NSWindow.Level
         let isBorderlessPresentation: Bool
         let styleMask: NSWindow.StyleMask
+        let title: String
+        let titleVisibility: NSWindow.TitleVisibility
+        let titlebarAppearsTransparent: Bool
+        let toolbarStyle: NSWindow.ToolbarStyle
         let toolbar: NSToolbar?
         let toolbarWasVisible: Bool?
         var isTitlebarHidden: Bool
@@ -114,7 +119,7 @@ public enum RealFullScreen {
         onDidEnter: (() -> Void)? = nil,
         onDidExit: (() -> Void)? = nil
     ) {
-        installHooksIfNeeded(for: window)
+        installHooksIfNeeded(for: window, mode: configuration.mode)
         installObserversIfNeeded()
         pruneDeadRegistrations()
 
@@ -178,6 +183,17 @@ public enum RealFullScreen {
         registrations[ObjectIdentifier(window)]?.isActive == true
     }
 
+    /// True while `window` is in real full screen without a titlebar or traffic lights
+    /// (`.borderless` mode or `hideTitlebar = true`).
+    public static func hidesTitlebar(on window: NSWindow) -> Bool {
+        registrations[ObjectIdentifier(window)]?.savedState?.isTitlebarHidden == true
+    }
+
+    /// The active presentation mode for `window`, or `nil` when not in real full screen.
+    public static func activeMode(on window: NSWindow) -> RealFullScreenMode? {
+        registrations[ObjectIdentifier(window)]?.savedState?.mode
+    }
+
     /// True if `window` itself or any parent/sheet ancestor is in real full screen
     /// (keeps presentation options active when opening popovers, menus, or sheets).
     public static func belongsToActiveWindow(_ window: NSWindow?) -> Bool {
@@ -212,8 +228,15 @@ public enum RealFullScreen {
         guard let reg = registrations[ObjectIdentifier(window)], !reg.isActive else { return }
         guard let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
 
-        let shouldHideTitlebar = !isBorderlessPresentation && configuration.hideTitlebar
+        let activeMode: RealFullScreenMode = isBorderlessPresentation ? .borderless : configuration.mode
+        let isBorderlessMode = !isBorderlessPresentation && activeMode == .borderless
+        let shouldHideTitlebar = isBorderlessMode || (!isBorderlessPresentation && configuration.hideTitlebar)
+        let usesTitledHooks = !isBorderlessPresentation && activeMode == .titled
+
+        installHooksIfNeeded(for: window, mode: activeMode)
+
         reg.savedState = SavedWindowState(
+            mode: activeMode,
             frame: window.frame,
             minSize: window.minSize,
             maxSize: window.maxSize,
@@ -222,6 +245,10 @@ public enum RealFullScreen {
             level: window.level,
             isBorderlessPresentation: isBorderlessPresentation,
             styleMask: window.styleMask,
+            title: window.title,
+            titleVisibility: window.titleVisibility,
+            titlebarAppearsTransparent: window.titlebarAppearsTransparent,
+            toolbarStyle: window.toolbarStyle,
             toolbar: window.toolbar,
             toolbarWasVisible: window.toolbar?.isVisible,
             isTitlebarHidden: shouldHideTitlebar
@@ -229,14 +256,20 @@ public enum RealFullScreen {
 
         window.hasShadow = false
         window.isMovable = false
-        if shouldHideTitlebar {
+        if isBorderlessMode {
+            applyBorderlessStyle(on: window)
+        } else if shouldHideTitlebar {
             hideTitlebar(on: window)
         }
         // Update presentation options before stretching so AppKit knows the menu bar is gone.
         syncPresentationOptions()
-        hookWindowCornersIfNeeded(for: window)
-        applyLockedFullScreenFrame(screen.frame, to: window, lockSize: !isBorderlessPresentation)
-        refreshWindowCorners(on: window)
+        if usesTitledHooks {
+            hookWindowCornersIfNeeded(for: window)
+        }
+        applyLockedFullScreenFrame(screen.frame, to: window, lockSize: usesTitledHooks)
+        if usesTitledHooks {
+            refreshWindowCorners(on: window)
+        }
         if shouldHideTitlebar && !window.isKeyWindow {
             let savedResponder = window.firstResponder
             window.makeKeyAndOrderFront(nil)
@@ -249,14 +282,22 @@ public enum RealFullScreen {
         // Re-apply once more on the next run-loop tick in case SwiftUI's hosting view tries to
         // clamp the window frame during layout after the toolbar updates.
         DispatchQueue.main.async { [weak window] in
-            guard let window, let reg = registrations[ObjectIdentifier(window)], reg.isActive else { return }
+            guard let window, let reg = registrations[ObjectIdentifier(window)], let saved = reg.savedState else { return }
             let targetScreen = window.screen ?? screen
-            if reg.savedState?.isTitlebarHidden == true {
+            let isBorderless = !saved.isBorderlessPresentation && saved.mode == .borderless
+            let lockBounds = !saved.isBorderlessPresentation && saved.mode == .titled
+            if isBorderless {
+                applyBorderlessStyle(on: window)
+            } else if saved.isTitlebarHidden {
                 hideTitlebar(on: window)
             }
-            hookWindowCornersIfNeeded(for: window)
-            applyLockedFullScreenFrame(targetScreen.frame, to: window, lockSize: !isBorderlessPresentation)
-            refreshWindowCorners(on: window)
+            if lockBounds {
+                hookWindowCornersIfNeeded(for: window)
+            }
+            applyLockedFullScreenFrame(targetScreen.frame, to: window, lockSize: lockBounds)
+            if lockBounds {
+                refreshWindowCorners(on: window)
+            }
             window.resetCursorRects()
             syncPresentationOptions()
             syncMainWindowState()
@@ -265,7 +306,7 @@ public enum RealFullScreen {
         syncMainWindowState()
         updateFullScreenMenuItemTitle()
         reg.onDidEnter?()
-        log("entered full screen: \(screen.frame) hideTitlebar=\(shouldHideTitlebar)")
+        log("entered full screen: \(screen.frame) mode=\(activeMode.rawValue) hideTitlebar=\(shouldHideTitlebar)")
     }
 
     public static func exit(_ window: NSWindow) {
@@ -273,21 +314,27 @@ public enum RealFullScreen {
               let saved = reg.savedState else { return }
         reg.savedState = nil
 
+        let usesTitledHooks = !saved.isBorderlessPresentation && saved.mode == .titled
+
         if saved.isTitlebarHidden {
             restoreTitlebar(on: window, saved: saved)
         }
 
         if !saved.isBorderlessPresentation {
-            // Restore size bounds before restoring frame so the locked minSize does not block shrinking back.
-            isApplyingLockedBounds = true
-            window.minSize = saved.minSize
-            window.maxSize = saved.maxSize
-            isApplyingLockedBounds = false
+            if usesTitledHooks {
+                // Restore size bounds before restoring frame so the locked minSize does not block shrinking back.
+                isApplyingLockedBounds = true
+                window.minSize = saved.minSize
+                window.maxSize = saved.maxSize
+                isApplyingLockedBounds = false
+            }
             window.hasShadow = saved.hasShadow
             window.isMovable = saved.isMovable
             window.level = saved.level
             window.setFrame(saved.frame, display: true, animate: false)
-            refreshWindowCorners(on: window)
+            if usesTitledHooks {
+                refreshWindowCorners(on: window)
+            }
             window.resetCursorRects()
         }
 
@@ -362,8 +409,56 @@ public enum RealFullScreen {
 
     private static func applyConfigurationChange() {
         pruneDeadRegistrations()
-        for reg in registrations.values where reg.isActive {
-            guard let window = reg.window, var saved = reg.savedState, !saved.isBorderlessPresentation else { continue }
+        for reg in registrations.values {
+            guard let window = reg.window else { continue }
+            installHooksIfNeeded(for: window, mode: configuration.mode)
+            guard var saved = reg.savedState, !saved.isBorderlessPresentation else { continue }
+            let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
+
+            if saved.mode != configuration.mode {
+                let wasTitled = saved.mode == .titled
+                saved.mode = configuration.mode
+                switch configuration.mode {
+                case .borderless:
+                    if wasTitled {
+                        isApplyingLockedBounds = true
+                        window.minSize = saved.minSize
+                        window.maxSize = saved.maxSize
+                        isApplyingLockedBounds = false
+                    }
+                    saved.isTitlebarHidden = true
+                    reg.savedState = saved
+                    applyBorderlessStyle(on: window)
+                    if let screen {
+                        applyLockedFullScreenFrame(screen.frame, to: window, lockSize: false)
+                    }
+                    if !window.isKeyWindow {
+                        let savedResponder = window.firstResponder
+                        window.makeKeyAndOrderFront(nil)
+                        if let savedResponder, savedResponder !== window, window.firstResponder !== savedResponder {
+                            window.makeFirstResponder(savedResponder)
+                        }
+                    }
+                case .titled:
+                    saved.isTitlebarHidden = configuration.hideTitlebar
+                    reg.savedState = saved
+                    if configuration.hideTitlebar {
+                        restoreTitlebar(on: window, saved: saved)
+                        hideTitlebar(on: window)
+                    } else {
+                        restoreTitlebar(on: window, saved: saved)
+                    }
+                    hookWindowCornersIfNeeded(for: window)
+                    if let screen {
+                        applyLockedFullScreenFrame(screen.frame, to: window, lockSize: true)
+                    }
+                    refreshWindowCorners(on: window)
+                }
+                window.resetCursorRects()
+                continue
+            }
+
+            guard saved.mode == .titled else { continue }
             if configuration.hideTitlebar {
                 if !saved.isTitlebarHidden {
                     saved.isTitlebarHidden = true
@@ -379,6 +474,7 @@ public enum RealFullScreen {
             }
         }
         syncPresentationOptions()
+        syncMainWindowState()
         updateFullScreenMenuItemTitle()
     }
 
@@ -388,9 +484,18 @@ public enum RealFullScreen {
            let window = activeMain.window {
             let screen = window.screen ?? NSScreen.main
             let hasNotch = (screen?.safeAreaInsets.top ?? 0) > 0
-            RealFullScreenState.shared.update(isMainFullScreen: true, hasNotch: hasNotch)
+            let isTitlebarHidden = activeMain.savedState?.isTitlebarHidden == true
+            RealFullScreenState.shared.update(
+                isMainFullScreen: true,
+                hasNotch: hasNotch,
+                isTitlebarHidden: isTitlebarHidden
+            )
         } else {
-            RealFullScreenState.shared.update(isMainFullScreen: false, hasNotch: false)
+            RealFullScreenState.shared.update(
+                isMainFullScreen: false,
+                hasNotch: false,
+                isTitlebarHidden: false
+            )
         }
     }
 
@@ -406,6 +511,19 @@ public enum RealFullScreen {
                 sub.title = active ? titles.exit : titles.enter
             }
         }
+    }
+
+    private static func applyBorderlessStyle(on window: NSWindow) {
+        window.toolbar?.isVisible = false
+        let borderless: NSWindow.StyleMask = [.borderless]
+        if window.styleMask != borderless {
+            let savedResponder = window.firstResponder
+            window.styleMask = borderless
+            if let savedResponder, savedResponder !== window {
+                window.makeFirstResponder(savedResponder)
+            }
+        }
+        window.contentView?.needsLayout = true
     }
 
     private static func hideTitlebar(on window: NSWindow) {
@@ -432,6 +550,10 @@ public enum RealFullScreen {
                 window.makeFirstResponder(savedResponder)
             }
         }
+        window.title = saved.title
+        window.titleVisibility = saved.titleVisibility
+        window.titlebarAppearsTransparent = saved.titlebarAppearsTransparent
+        window.toolbarStyle = saved.toolbarStyle
         if window.toolbar == nil, let toolbar = saved.toolbar {
             window.toolbar = toolbar
         }
@@ -466,7 +588,7 @@ public enum RealFullScreen {
               let reg = registrations[ObjectIdentifier(window)],
               let saved = reg.savedState,
               let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        let lockSize = !saved.isBorderlessPresentation
+        let lockSize = !saved.isBorderlessPresentation && saved.mode == .titled
         if window.frame != screen.frame || (lockSize && (window.minSize != screen.frame.size || window.maxSize != screen.frame.size)) {
             applyLockedFullScreenFrame(screen.frame, to: window, lockSize: lockSize)
         }
@@ -478,7 +600,8 @@ public enum RealFullScreen {
             guard let window = reg.window,
                   let saved = reg.savedState,
                   let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first else { continue }
-            applyLockedFullScreenFrame(screen.frame, to: window, lockSize: !saved.isBorderlessPresentation)
+            let lockSize = !saved.isBorderlessPresentation && saved.mode == .titled
+            applyLockedFullScreenFrame(screen.frame, to: window, lockSize: lockSize)
         }
         syncMainWindowState()
     }
@@ -589,15 +712,25 @@ public enum RealFullScreen {
         }
     }
 
-    private static func installHooksIfNeeded(for window: NSWindow) {
+    private static func installHooksIfNeeded(for window: NSWindow, mode: RealFullScreenMode) {
+        let isPublicSubclass = window is RealFullScreenWindow
+        if mode == .borderless && isPublicSubclass {
+            // Public-API path: `RealFullScreenWindow` overrides every needed public NSWindow method,
+            // so zero swizzling and zero private AppKit selectors are touched.
+            return
+        }
         let windowClass: AnyClass = type(of: window)
-        hookConstrainFrameRectIfNeeded(on: windowClass)
-        hookToggleFullScreenIfNeeded(on: windowClass)
-        hookSizeBoundsIfNeeded(on: windowClass)
-        hookKeyMainWindowHooksIfNeeded(on: windowClass)
-        hookValidateUserInterfaceIfNeeded(on: windowClass)
-        hookEdgeResizeBehaviorIfNeeded(on: windowClass)
-        hookWindowCornersIfNeeded(for: window)
+        if !isPublicSubclass {
+            hookConstrainFrameRectIfNeeded(on: windowClass)
+            hookToggleFullScreenIfNeeded(on: windowClass)
+            hookKeyMainWindowHooksIfNeeded(on: windowClass)
+            hookValidateUserInterfaceIfNeeded(on: windowClass)
+        }
+        if mode == .titled {
+            hookSizeBoundsIfNeeded(on: windowClass)
+            hookEdgeResizeBehaviorIfNeeded(on: windowClass)
+            hookWindowCornersIfNeeded(for: window)
+        }
     }
 
     /// Walks up the class hierarchy to find the class that actually defines `selector` for `cls`
@@ -663,7 +796,9 @@ public enum RealFullScreen {
                 let intercept = MainActor.assumeIsolated { () -> Bool in
                     guard !RealFullScreen.isApplyingLockedBounds,
                           let reg = RealFullScreen.registrations[ObjectIdentifier(window)],
-                          reg.savedState?.isBorderlessPresentation == false else { return false }
+                          let saved = reg.savedState,
+                          !saved.isBorderlessPresentation,
+                          saved.mode == .titled else { return false }
                     return true
                 }
                 if intercept { return }
@@ -680,7 +815,9 @@ public enum RealFullScreen {
                 let intercept = MainActor.assumeIsolated { () -> Bool in
                     guard !RealFullScreen.isApplyingLockedBounds,
                           let reg = RealFullScreen.registrations[ObjectIdentifier(window)],
-                          reg.savedState?.isBorderlessPresentation == false else { return false }
+                          let saved = reg.savedState,
+                          !saved.isBorderlessPresentation,
+                          saved.mode == .titled else { return false }
                     return true
                 }
                 if intercept { return }

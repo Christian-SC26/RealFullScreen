@@ -13,15 +13,22 @@ public final class RealFullScreenState {
     /// True when the main window is in real full screen on a display with a camera notch.
     public private(set) var avoidsNotchInToolbar = false
 
+    /// True while the main window's titlebar and traffic lights are hidden in real full screen
+    /// (either via `.borderless` mode or `hideTitlebar = true`).
+    public private(set) var isMainWindowTitlebarHidden = false
+
     private init() {}
 
-    internal func update(isMainFullScreen: Bool, hasNotch: Bool) {
+    internal func update(isMainFullScreen: Bool, hasNotch: Bool, isTitlebarHidden: Bool) {
         if isMainWindowFullScreen != isMainFullScreen {
             isMainWindowFullScreen = isMainFullScreen
         }
         let avoid = isMainFullScreen && hasNotch
         if avoidsNotchInToolbar != avoid {
             avoidsNotchInToolbar = avoid
+        }
+        if isMainWindowTitlebarHidden != isTitlebarHidden {
+            isMainWindowTitlebarHidden = isTitlebarHidden
         }
     }
 }

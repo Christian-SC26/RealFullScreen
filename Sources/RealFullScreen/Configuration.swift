@@ -65,8 +65,21 @@ public struct MenuItemTitles: Sendable, Equatable {
     )
 }
 
+/// Presentation strategy used when a window enters real full screen.
+public enum RealFullScreenMode: String, Sendable, CaseIterable, Codable, Identifiable {
+    /// Keeps the window `.titled` and `.resizable` so macOS traffic lights remain available;
+    /// uses AppKit hooks to square window corners and suppress edge-resize cursors.
+    case titled
+    /// Switches the window to `.borderless` (game-style full screen): square corners, no edge
+    /// resize, and 100% public AppKit APIs when paired with `RealFullScreenWindow`.
+    case borderless
+
+    public var id: String { rawValue }
+}
+
 /// Global configuration controlling how `RealFullScreen` manages system chrome and title bars.
 public struct RealFullScreenConfiguration: Sendable, Equatable {
+    public var mode: RealFullScreenMode
     public var menuBar: BarDisplayMode
     public var dock: BarDisplayMode
     public var hideTitlebar: Bool
@@ -74,12 +87,14 @@ public struct RealFullScreenConfiguration: Sendable, Equatable {
     public var debugLogging: Bool
 
     public init(
+        mode: RealFullScreenMode = .titled,
         menuBar: BarDisplayMode = .hide,
         dock: BarDisplayMode = .hide,
         hideTitlebar: Bool = false,
         menuItemTitles: MenuItemTitles? = nil,
         debugLogging: Bool = false
     ) {
+        self.mode = mode
         self.menuBar = menuBar
         self.dock = dock
         self.hideTitlebar = hideTitlebar

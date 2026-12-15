@@ -266,6 +266,101 @@ struct RealFullScreenTests {
             #expect(zeroAfter == false)
         }
     }
+
+    @Test("Borderless mode with RealFullScreenWindow uses public APIs, hides titlebar, and restores window chrome on exit")
+    func borderlessModeWithPublicWindowSubclass() throws {
+        RealFullScreen.configure(RealFullScreenConfiguration(mode: .borderless))
+        defer { RealFullScreen.configure(RealFullScreenConfiguration()) }
+
+        let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
+        let originalFrame = NSRect(x: screen.visibleFrame.minX + 70, y: screen.visibleFrame.minY + 70, width: 700, height: 480)
+        let window = RealFullScreenWindow(
+            contentRect: originalFrame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Board"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
+        defer { RealFullScreen.uninstall(from: window) }
+
+        RealFullScreen.install(on: window)
+        #expect(!RealFullScreen.isActive(on: window))
+        #expect(!RealFullScreen.hidesTitlebar(on: window))
+
+        window.toggleFullScreen(nil)
+
+        #expect(RealFullScreen.isActive(on: window))
+        #expect(RealFullScreen.activeMode(on: window) == .borderless)
+        #expect(RealFullScreen.hidesTitlebar(on: window))
+        #expect(RealFullScreenState.shared.isMainWindowFullScreen == true)
+        #expect(RealFullScreenState.shared.isMainWindowTitlebarHidden == true)
+        #expect(window.styleMask == [.borderless])
+        #expect(window.frame == screen.frame)
+        #expect(window.constrainFrameRect(screen.frame, to: screen) == screen.frame)
+        #expect(window.canBecomeKey)
+        #expect(window.canBecomeMain)
+        #expect(window.hasShadow == false)
+        #expect(window.isMovable == false)
+        let toggleItem = NSMenuItem(title: "Toggle", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
+        #expect(window.validateUserInterfaceItem(toggleItem) == true)
+
+        window.toggleFullScreen(nil)
+
+        #expect(!RealFullScreen.isActive(on: window))
+        #expect(RealFullScreen.activeMode(on: window) == nil)
+        #expect(!RealFullScreen.hidesTitlebar(on: window))
+        #expect(RealFullScreenState.shared.isMainWindowFullScreen == false)
+        #expect(RealFullScreenState.shared.isMainWindowTitlebarHidden == false)
+        #expect(window.styleMask == [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
+        #expect(window.title == "Board")
+        #expect(window.titleVisibility == .hidden)
+        #expect(window.titlebarAppearsTransparent == true)
+        #expect(window.toolbarStyle == .unified)
+        #expect(window.frame == originalFrame)
+        #expect(window.hasShadow == true)
+        #expect(window.isMovable == true)
+    }
+
+    @Test("Switching between borderless and titled modes updates an already full-screen window in place")
+    func liveModeSwitchWhileActive() throws {
+        RealFullScreen.configure(RealFullScreenConfiguration(mode: .borderless))
+        defer { RealFullScreen.configure(RealFullScreenConfiguration()) }
+
+        let screen = try #require(NSScreen.main ?? NSScreen.screens.first)
+        let originalFrame = NSRect(x: screen.visibleFrame.minX + 60, y: screen.visibleFrame.minY + 60, width: 640, height: 420)
+        let window = RealFullScreenWindow(
+            contentRect: originalFrame,
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        defer { RealFullScreen.uninstall(from: window) }
+
+        RealFullScreen.install(on: window)
+        RealFullScreen.enter(window)
+        #expect(window.styleMask == [.borderless])
+        #expect(RealFullScreen.activeMode(on: window) == .borderless)
+
+        RealFullScreen.configure(RealFullScreenConfiguration(mode: .titled))
+        #expect(RealFullScreen.isActive(on: window))
+        #expect(RealFullScreen.activeMode(on: window) == .titled)
+        #expect(window.styleMask.contains(.titled))
+        #expect(window.styleMask.contains(.resizable))
+        #expect(window.frame == screen.frame)
+
+        RealFullScreen.configure(RealFullScreenConfiguration(mode: .borderless))
+        #expect(RealFullScreen.isActive(on: window))
+        #expect(RealFullScreen.activeMode(on: window) == .borderless)
+        #expect(window.styleMask == [.borderless])
+        #expect(window.frame == screen.frame)
+
+        RealFullScreen.exit(window)
+        #expect(window.frame == originalFrame)
+        #expect(window.styleMask.contains(.titled))
+    }
 }
 
 private final class ClampingSubclassWindow: NSWindow {
