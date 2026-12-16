@@ -37,22 +37,43 @@ public struct RealFullScreenConfiguration: Sendable, Equatable {
     public var dock: BarDisplayMode
     public var menuItemTitles: MenuItemTitles?
     public var debugLogging: Bool
+    /// `hover` bars come out only when the pointer is pushed against the screen's very edge (menu bar: the top edge;
+    /// Dock: the bottom or a side edge) and go away once it leaves them: the bars stay hidden in between, so
+    /// clicks on the window's top strip reach the window instead of an auto-shown menu bar. It also makes Dock
+    /// hover independent of the menu bar (AppKit alone can't hide the menu bar while auto-hiding the Dock).
+    public var revealsAtScreenEdge: Bool
 
     public init(
         menuBar: BarDisplayMode = .hide,
         dock: BarDisplayMode = .hide,
         menuItemTitles: MenuItemTitles? = nil,
-        debugLogging: Bool = false
+        debugLogging: Bool = false,
+        revealsAtScreenEdge: Bool = false
     ) {
         self.menuBar = menuBar
         self.dock = dock
         self.menuItemTitles = menuItemTitles
         self.debugLogging = debugLogging
+        self.revealsAtScreenEdge = revealsAtScreenEdge
     }
 
     /// AppKit throws `NSInvalidArgumentException` if `.hideMenuBar` is requested without `.hideDock`.
+    /// Edge reveal never asks for that pair (`presentationOptions(menuBarArmed:dockArmed:)`).
     public var isValidMenuBarDockPair: Bool {
-        !(menuBar == .hide && dock != .hide)
+        revealsAtScreenEdge || !(menuBar == .hide && dock != .hide)
+    }
+
+    /// Options for edge reveal: a `hover` bar is hidden until its edge is armed. An armed Dock edge needs the menu
+    /// bar auto-hidden too (AppKit's rule); it stays out of sight because the pointer is not at the top edge.
+    public func presentationOptions(menuBarArmed: Bool, dockArmed: Bool) -> NSApplication.PresentationOptions {
+        guard revealsAtScreenEdge else { return presentationOptions }
+        var menu: BarDisplayMode = menuBar == .hover && !menuBarArmed ? .hide : menuBar
+        let dockShows = dockArmed || (menuBarArmed && menuBar == .hover)
+        let dockMode: BarDisplayMode = dock == .hover && !dockShows ? .hide : dock
+        if menu == .hide, dockMode != .hide {
+            menu = .hover
+        }
+        return Self.presentationOptions(menuBar: menu, dock: dockMode)
     }
 
     public var presentationOptions: NSApplication.PresentationOptions {
@@ -168,6 +189,60 @@ open class RealFullScreenWindow: NSWindow {
     }
 }
 
+/// Pure rules of edge reveal (`RealFullScreenConfiguration.revealsAtScreenEdge`), in Cocoa screen coordinates.
+public enum EdgeReveal {
+    public struct Screen: Sendable, Equatable {
+        public var frame: CGRect
+        public var menuBarHeight: CGFloat
+
+        public init(frame: CGRect, menuBarHeight: CGFloat) {
+            self.frame = frame
+            self.menuBarHeight = menuBarHeight
+        }
+    }
+
+    /// How close to the pointer's edge counts as "at" it (the pointer stops at the last point inside the screen).
+    public static let edgeTolerance: CGFloat = 1.5
+    /// How far from the Dock's edge the pointer may go before the Dock is put away: past a large, magnified Dock.
+    public static let dockReach: CGFloat = 160
+
+    /// Menu bar: armed when the pointer touches the top edge, disarmed once it is below the menu bar.
+    /// Dock: armed at the bottom or a side edge (whichever holds the Dock: the system shows it only at its own),
+    /// disarmed once the pointer is `dockReach` away from all three. With the menu bar not on hover, an armed Dock
+    /// (which needs the menu bar auto-hidden) is disarmed in the menu bar's strip so the menu bar can't slip out.
+    public static func next(
+        pointer: CGPoint,
+        screen: Screen,
+        menuBarHover: Bool,
+        dockHover: Bool,
+        menuBarArmed: Bool,
+        dockArmed: Bool
+    ) -> (menuBar: Bool, dock: Bool) {
+        let f = screen.frame
+        guard f.insetBy(dx: -edgeTolerance, dy: -edgeTolerance).contains(pointer) else { return (false, false) }
+        let inMenuBarStrip = pointer.y > f.maxY - screen.menuBarHeight
+        var menuBar = false
+        if menuBarHover {
+            if pointer.y >= f.maxY - edgeTolerance {
+                menuBar = true
+            } else {
+                menuBar = menuBarArmed && inMenuBarStrip
+            }
+        }
+        var dock = false
+        if dockHover, menuBarHover || !inMenuBarStrip {
+            let atEdge = pointer.y <= f.minY + edgeTolerance
+                || pointer.x <= f.minX + edgeTolerance
+                || pointer.x >= f.maxX - edgeTolerance
+            let near = pointer.y < f.minY + dockReach
+                || pointer.x < f.minX + dockReach
+                || pointer.x > f.maxX - dockReach
+            dock = atEdge || (dockArmed && near)
+        }
+        return (menuBar, dock)
+    }
+}
+
 /// Game-style borderless full screen built strictly on public AppKit APIs (App Store–safe).
 /// Registered `RealFullScreenWindow` instances stretch across the entire physical `screen.frame`
 /// (including the camera notch strip) without creating a separate macOS Space.
@@ -213,6 +288,7 @@ public enum RealFullScreen {
     public static var configuration = RealFullScreenConfiguration() {
         didSet {
             guard configuration != oldValue else { return }
+            syncEdgeWatcher()
             syncPresentationOptions()
             updateFullScreenMenuItemTitle()
         }
@@ -224,8 +300,13 @@ public enum RealFullScreen {
     ]
 
     public static var activePresentationOptions: NSApplication.PresentationOptions {
-        configuration.presentationOptions
+        configuration.presentationOptions(menuBarArmed: menuBarArmed, dockArmed: dockArmed)
     }
+
+    /// Edge reveal state (`RealFullScreenConfiguration.revealsAtScreenEdge`): which bars the pointer has called up.
+    private static var menuBarArmed = false
+    private static var dockArmed = false
+    private static var edgeTimer: Timer?
 
     private static var registrations: [ObjectIdentifier: Registration] = [:]
     private static var observersInstalled = false
@@ -445,6 +526,69 @@ public enum RealFullScreen {
         if app.presentationOptions != desired {
             app.presentationOptions = desired
         }
+        syncEdgeWatcher()
+    }
+
+    // MARK: - Edge reveal
+
+    /// Polls the pointer while edge reveal can matter: over the menu bar or the Dock it belongs to other processes,
+    /// so neither local nor tracking-area events would tell when it leaves them. 30 Hz, no permission needed.
+    private static func syncEdgeWatcher() {
+        let needed = configuration.revealsAtScreenEdge
+            && (configuration.menuBar == .hover || configuration.dock == .hover)
+            && sharedApp?.isActive == true
+            && hasVisibleActiveWindow()
+        if needed {
+            guard edgeTimer == nil else { return }
+            // Default run-loop mode only: while one of our menus is tracked the timer pauses and the bar stays.
+            let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { _ in
+                MainActor.assumeIsolated { edgeTick() }
+            }
+            RunLoop.main.add(timer, forMode: .default)
+            edgeTimer = timer
+        } else {
+            edgeTimer?.invalidate()
+            edgeTimer = nil
+            setArmed(menuBar: false, dock: false)
+        }
+    }
+
+    private static func edgeTick() {
+        let window = registrations.values.first(where: { reg in
+            guard reg.isActive, let window = reg.window else { return false }
+            return window.isVisible && !window.isMiniaturized
+        })?.window
+        guard let screen = window?.screen else {
+            setArmed(menuBar: false, dock: false)
+            return
+        }
+        let edges = EdgeReveal.Screen(frame: screen.frame, menuBarHeight: menuBarHeight(on: screen))
+        let next = EdgeReveal.next(
+            pointer: NSEvent.mouseLocation,
+            screen: edges,
+            menuBarHover: configuration.menuBar == .hover,
+            dockHover: configuration.dock == .hover,
+            menuBarArmed: menuBarArmed,
+            dockArmed: dockArmed
+        )
+        setArmed(menuBar: next.menuBar, dock: next.dock)
+    }
+
+    private static func setArmed(menuBar: Bool, dock: Bool) {
+        guard menuBar != menuBarArmed || dock != dockArmed else { return }
+        menuBarArmed = menuBar
+        dockArmed = dock
+        log("edge reveal: menuBar=\(menuBar) dock=\(dock)")
+        guard let app = sharedApp else { return }
+        let desired = desiredPresentationOptions(appActive: app.isActive, keyWindow: app.keyWindow, mainWindow: app.mainWindow)
+        if app.presentationOptions != desired {
+            app.presentationOptions = desired
+        }
+    }
+
+    /// The menu bar's height on a screen: the notch strip on notched displays, else the status bar's thickness.
+    private static func menuBarHeight(on screen: NSScreen) -> CGFloat {
+        max(NSStatusBar.system.thickness, screen.safeAreaInsets.top, sharedApp?.mainMenu?.menuBarHeight ?? 0)
     }
 
     // MARK: - Private helpers
