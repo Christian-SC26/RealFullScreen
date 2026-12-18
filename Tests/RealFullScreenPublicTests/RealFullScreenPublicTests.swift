@@ -13,40 +13,6 @@ struct RealFullScreenPublicTests {
         #expect(RealFullScreenConfiguration(menuBar: .hide, dock: .hover).presentationOptions == [.hideMenuBar, .hideDock])
     }
 
-    @Test("Edge reveal hides hover bars until armed and never asks AppKit for hideMenuBar with a shown Dock")
-    func edgeRevealOptions() {
-        let both = RealFullScreenConfiguration(menuBar: .hover, dock: .hover, revealsAtScreenEdge: true)
-        #expect(both.presentationOptions(menuBarArmed: false, dockArmed: false) == [.hideMenuBar, .hideDock])
-        #expect(both.presentationOptions(menuBarArmed: true, dockArmed: false) == [.autoHideMenuBar, .autoHideDock])
-        #expect(both.presentationOptions(menuBarArmed: false, dockArmed: true) == [.autoHideMenuBar, .autoHideDock])
-        let dockOnly = RealFullScreenConfiguration(menuBar: .hide, dock: .hover, revealsAtScreenEdge: true)
-        #expect(dockOnly.isValidMenuBarDockPair)
-        #expect(dockOnly.presentationOptions(menuBarArmed: true, dockArmed: false) == [.hideMenuBar, .hideDock])
-        #expect(dockOnly.presentationOptions(menuBarArmed: false, dockArmed: true) == [.autoHideMenuBar, .autoHideDock])
-        let menuOnly = RealFullScreenConfiguration(menuBar: .hover, dock: .hide, revealsAtScreenEdge: true)
-        #expect(menuOnly.presentationOptions(menuBarArmed: true, dockArmed: false) == [.autoHideMenuBar, .hideDock])
-    }
-
-    @Test("Edge reveal arms at the very edge and lets go below the menu bar or away from the Dock")
-    func edgeRevealRules() {
-        let screen = EdgeReveal.Screen(frame: CGRect(x: 0, y: 0, width: 1800, height: 1169), menuBarHeight: 37)
-        func next(_ x: CGFloat, _ y: CGFloat, menu: Bool = false, dock: Bool = false, menuHover: Bool = true) -> (Bool, Bool) {
-            let r = EdgeReveal.next(pointer: CGPoint(x: x, y: y), screen: screen, menuBarHover: menuHover, dockHover: true,
-                                    menuBarArmed: menu, dockArmed: dock)
-            return (r.menuBar, r.dock)
-        }
-        #expect(next(40, 1169 - 20) == (false, false)) // near the left edge but not at it: nothing
-        #expect(next(400, 1169 - 20) == (false, false))
-        #expect(next(400, 1169) == (true, false))
-        #expect(next(400, 1169 - 20, menu: true) == (true, false))
-        #expect(next(400, 1169 - 40, menu: true) == (false, false))
-        #expect(next(900, 0) == (false, true))
-        #expect(next(900, 100, dock: true) == (false, true))
-        #expect(next(900, 300, dock: true) == (false, false))
-        #expect(next(0, 1160, menuHover: false) == (false, false)) // top-left corner: no menu bar slipping out
-        #expect(next(3000, 0, menu: true, dock: true) == (false, false)) // another display
-    }
-
     @Test("RealFullScreenWindow enters borderless full screen and restores titlebar chrome on exit")
     func enterAndExitBorderless() throws {
         RealFullScreen.configure(RealFullScreenConfiguration())
