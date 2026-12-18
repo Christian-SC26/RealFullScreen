@@ -41,10 +41,6 @@ public struct RealFullScreenConfiguration: Sendable, Equatable {
     /// Dock: the bottom or a side edge) and go away once it leaves them: the bars stay hidden in between, so
     /// clicks on the window's top strip reach the window instead of an auto-shown menu bar. It also makes Dock
     /// hover independent of the menu bar (AppKit alone can't hide the menu bar while auto-hiding the Dock).
-    /// Measured 2026-12-16 (macOS 26): with `.autoHideMenuBar` AppKit keeps an invisible 39 pt `MenuBarAgent` strip
-    /// over the top that swallows clicks (the menu bar itself comes out within ~2 pt of the edge); every switch from
-    /// `.hideMenuBar` to `.autoHideMenuBar` not made at the top edge (an armed Dock) slides the menu bar's lower
-    /// edge 5–8 pt in for ~0.1 s. `NSMenu.setMenuBarVisible(false)` after the switch stops that but also the Dock.
     public var revealsAtScreenEdge: Bool
 
     public init(
